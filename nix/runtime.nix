@@ -222,6 +222,7 @@ in
       iperf3
       ipmitool
       iproute2
+      ironbar
       jq
       labwc
       labwcAdwaita

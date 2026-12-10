@@ -45,8 +45,8 @@ container does not install the changes.
 ## Included Wayland desktop & computer-use support
 
 The runtime environment includes a lightweight Wayland stack (`labwc`, `waybar`,
-`wayvnc`, `swaybg`, `fuzzel`, `grim`, `wtype`, `wl-clipboard`, `wlr-randr`,
-`adw-gtk3`, `labwc-adwaita`, `yaru-theme`, `pcmanfm`, `novnc`) and
+`ironbar`, `wayvnc`, `swaybg`, `fuzzel`, `grim`, `wtype`, `wl-clipboard`,
+`wlr-randr`, `adw-gtk3`, `labwc-adwaita`, `yaru-theme`, `pcmanfm`, `novnc`) and
 [`computer-use-linux`](https://github.com/agent-sh/computer-use-linux),
 allowing a derived image with a running Wayland session to expose native Linux
 desktop control over MCP or CLI.
