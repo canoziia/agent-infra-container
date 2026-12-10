@@ -237,7 +237,6 @@ in
       nodejs_latest
       novnc
       openssl
-      papirus-icon-theme
       patch
       pcmanfm
       perl
@@ -273,6 +272,7 @@ in
       wlr-randr
       wtype
       xdg-utils
+      yaru-theme
       ydotool
       yq-go
       zip
