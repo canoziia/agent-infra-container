@@ -58,6 +58,26 @@ let
     pathsToLink = [ "/share/fonts" ];
   };
 
+  # Compile a single merged GSettings schema directory under XDG_DATA_DIRS so
+  # Chromium's GTK3 file chooser (upload/save dialogs) and PCManFM work without
+  # per-package GSETTINGS_SCHEMA_DIR wrappers.
+  glibSchemas =
+    pkgs.runCommand "agent-infra-container-glib-schemas"
+      {
+        nativeBuildInputs = [ pkgs.glib.dev ];
+      }
+      ''
+        mkdir -p "$out/share/glib-2.0/schemas"
+        for dir in \
+          "${pkgs.gsettings-desktop-schemas}/share/gsettings-schemas/${pkgs.gsettings-desktop-schemas.name}/glib-2.0/schemas" \
+          "${pkgs.gtk3}/share/gsettings-schemas/${pkgs.gtk3.name}/glib-2.0/schemas"; do
+          if [ -d "$dir" ]; then
+            cp -n "$dir"/*.xml "$out/share/glib-2.0/schemas/" 2>/dev/null || true
+          fi
+        done
+        glib-compile-schemas "$out/share/glib-2.0/schemas"
+      '';
+
   starshipConfig = (pkgs.formats.toml { }).generate "starship.toml" {
     add_newline = true;
     character = {
@@ -124,17 +144,26 @@ in
     name = "agent-infra-container-runtime";
     pathsToLink = [
       "/bin"
+      # Desktop entries, icons, MIME database, and compiled GSettings schemas
+      # discovered via XDG_DATA_DIRS by Chromium's GTK file chooser, PCManFM, and xdg-open.
+      "/share/applications"
       # D-Bus uses XDG_DATA_DIRS to discover the AT-SPI bus and registry.
       "/share/dbus-1"
       # Fontconfig scans this stable profile path rather than per-package store paths.
       "/share/fonts"
+      "/share/glib-2.0/schemas"
+      "/share/icons"
+      "/share/mime"
       # Keep the linker and compatibility libraries rooted through the runtime profile.
       "/share/nix-ld"
     ];
     ignoreCollisions = true;
     paths = with pkgs; [
+      actionlint
+      adwaita-icon-theme
       at-spi2-core
       bashInteractive
+      bc
       chromium
       cloudflared
       cmake
@@ -155,11 +184,17 @@ in
       gdu
       gh
       git
+      git-lfs
+      glibSchemas
       glibc.bin
+      glibc.getent
       gnumake
       gnupg
       gnused
       go
+      gsettings-desktop-schemas
+      gtk3
+      hicolor-icon-theme
       inetutils
       inputs.nix-index-database.packages.${system}.nix-index-with-db
       iperf3
@@ -179,6 +214,7 @@ in
       novnc
       openssl
       patch
+      pcmanfm
       perl
       pixi
       pkg-config
@@ -190,6 +226,10 @@ in
       ripgrep
       rsync
       shadow.su
+      shared-mime-info
+      shellcheck
+      sqlite
+      sshpass
       starship
       sudo
       tcpdump
@@ -201,6 +241,7 @@ in
       wget
       which
       x11vnc
+      xdg-utils
       xvfb
       xvfb-run
       yq-go
