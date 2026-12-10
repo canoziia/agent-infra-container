@@ -9,6 +9,15 @@ let
 
   computerUseLinux = pkgs.callPackage ./computer-use-linux.nix { };
 
+  # Allow GNOME Files (Nautilus) to run in this uid-0 development container
+  # without breaking D-Bus / AT-SPI authentication.
+  nautilusRoot = pkgs.nautilus.overrideAttrs (old: {
+    postPatch = (old.postPatch or "") + ''
+      substituteInPlace src/nautilus-main.c \
+        --replace-fail 'if (getuid () == 0)' 'if (0)'
+    '';
+  });
+
   labwcAdwaita =
     let
       src = pkgs.fetchFromGitHub {
@@ -84,7 +93,10 @@ let
         mkdir -p "$out/share/glib-2.0/schemas"
         for dir in \
           "${pkgs.gsettings-desktop-schemas}/share/gsettings-schemas/${pkgs.gsettings-desktop-schemas.name}/glib-2.0/schemas" \
-          "${pkgs.gtk3}/share/gsettings-schemas/${pkgs.gtk3.name}/glib-2.0/schemas"; do
+          "${pkgs.gtk3}/share/gsettings-schemas/${pkgs.gtk3.name}/glib-2.0/schemas" \
+          "${pkgs.gtk4}/share/gsettings-schemas/${pkgs.gtk4.name}/glib-2.0/schemas" \
+          "${nautilusRoot}/share/gsettings-schemas/${nautilusRoot.name}/glib-2.0/schemas" \
+          "${pkgs.gnome-console}/share/gsettings-schemas/${pkgs.gnome-console.name}/glib-2.0/schemas"; do
           if [ -d "$dir" ]; then
             cp -n "$dir"/*.xml "$out/share/glib-2.0/schemas/" 2>/dev/null || true
           fi
@@ -212,6 +224,7 @@ in
       gnumake
       gnupg
       gnused
+      gnome-console
       go
       grim
       gsettings-desktop-schemas
@@ -229,6 +242,7 @@ in
       lbzip2
       lean4
       lsof
+      nautilusRoot
       net-tools
       nexttrace
       nixd
