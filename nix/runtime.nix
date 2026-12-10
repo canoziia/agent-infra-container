@@ -136,6 +136,9 @@ let
     mkdir -p "$(dirname "$ldpath")"
     ln -s ${pkgs.nix-ld}/libexec/nix-ld "$ldpath"
 
+    mkdir -p /usr/share
+    ln -sfn /nix/var/nix/profiles/runtime/share/zoneinfo /usr/share/zoneinfo
+
     mkdir -p -m 700 /root
   '';
 in
@@ -156,6 +159,8 @@ in
       "/share/mime"
       # Keep the linker and compatibility libraries rooted through the runtime profile.
       "/share/nix-ld"
+      "/share/themes"
+      "/share/zoneinfo"
     ];
     ignoreCollisions = true;
     paths = with pkgs; [
@@ -167,6 +172,7 @@ in
       chromium
       cloudflared
       cmake
+      colloid-gtk-theme
       cuaDriver
       coreutils
       curl
@@ -213,9 +219,11 @@ in
       nodejs_latest
       novnc
       openssl
+      papirus-icon-theme
       patch
       pcmanfm
       perl
+      picom
       pixi
       pkg-config
       poppler-utils
@@ -235,6 +243,7 @@ in
       tcpdump
       texliveFull
       tmux
+      tzdata
       unzip
       util-linux
       vim
