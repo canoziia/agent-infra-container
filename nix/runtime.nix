@@ -7,7 +7,21 @@
 let
   nixIndex = inputs.nix-index-database.packages.${system}.nix-index-with-db;
 
-  cuaDriver = pkgs.callPackage ./cua-driver.nix { };
+  computerUseLinux = pkgs.callPackage ./computer-use-linux.nix { };
+
+  labwcAdwaita =
+    let
+      src = pkgs.fetchFromGitHub {
+        owner = "davidphilipbarr";
+        repo = "labwc-adwaita";
+        rev = "8f5418965026e0b82da937cb32f174c5c0878633";
+        sha256 = "0bk6iq0943ym64n36ykn7niql38znwaixvv41kznxm7mn249a1mn";
+      };
+    in
+    pkgs.runCommand "labwc-adwaita" { } ''
+      mkdir -p "$out/share/themes"
+      cp -r "${src}/themes/." "$out/share/themes/"
+    '';
 
   # Match the default libraries in nixpkgs' NixOS nix-ld module.
   nixLdLibraries = pkgs.buildEnv {
@@ -165,6 +179,7 @@ in
     ignoreCollisions = true;
     paths = with pkgs; [
       actionlint
+      adw-gtk3
       adwaita-icon-theme
       at-spi2-core
       bashInteractive
@@ -172,8 +187,7 @@ in
       chromium
       cloudflared
       cmake
-      colloid-gtk-theme
-      cuaDriver
+      computerUseLinux
       coreutils
       curl
       dbus
@@ -182,15 +196,16 @@ in
       dnsutils
       ethtool
       file
-      fluxbox
       fontconfig
       fontEnv
+      fuzzel
       gawk
       gcc
       gdu
       gh
       git
       git-lfs
+      glib.bin
       glibSchemas
       glibc.bin
       glibc.getent
@@ -198,6 +213,7 @@ in
       gnupg
       gnused
       go
+      grim
       gsettings-desktop-schemas
       gtk3
       hicolor-icon-theme
@@ -207,6 +223,8 @@ in
       ipmitool
       iproute2
       jq
+      labwc
+      labwcAdwaita
       lbzip2
       lean4
       lsof
@@ -223,7 +241,6 @@ in
       patch
       pcmanfm
       perl
-      picom
       pixi
       pkg-config
       poppler-utils
@@ -240,6 +257,7 @@ in
       sshpass
       starship
       sudo
+      swaybg
       tcpdump
       texliveFull
       tmux
@@ -247,16 +265,19 @@ in
       unzip
       util-linux
       vim
+      waybar
+      wayvnc
       wget
       which
-      x11vnc
+      wl-clipboard
+      wlr-randr
+      wtype
       xdg-utils
-      xvfb
-      xvfb-run
+      ydotool
       yq-go
       zip
     ];
   };
 
-  inherit setup cuaDriver;
+  inherit setup computerUseLinux;
 }

@@ -6,7 +6,6 @@ ENV NIX_CONFIG="experimental-features = nix-command flakes" \
     USER=root \
     LOGNAME=root \
     SHELL=/nix/var/nix/profiles/runtime/bin/bash \
-    DISPLAY=:0 \
     NIX_LD=/nix/var/nix/profiles/runtime/share/nix-ld/lib/ld.so \
     NIX_LD_LIBRARY_PATH=/nix/var/nix/profiles/runtime/share/nix-ld/lib \
     XDG_DATA_DIRS=/nix/var/nix/profiles/runtime/share:/usr/local/share:/usr/share \
@@ -14,7 +13,7 @@ ENV NIX_CONFIG="experimental-features = nix-command flakes" \
     LANG=C.UTF-8 \
     LC_ALL=C.UTF-8
 
-COPY flake.nix flake.lock runtime.nix cua-driver.nix /usr/share/agent-infra-container/nix/
+COPY flake.nix flake.lock runtime.nix computer-use-linux.nix /usr/share/agent-infra-container/nix/
 RUN cd /usr/share/agent-infra-container/nix \
  && HOME=/root nix profile add .#runtimeEnv --profile /nix/var/nix/profiles/runtime \
  && setup="$(nix build .#setup --no-link --print-out-paths)" \
