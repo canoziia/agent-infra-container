@@ -275,7 +275,7 @@ in
       tcpdump
       texliveFull
       tmux
-      tzdata
+      tzdata.out
       unzip
       util-linux
       vim
