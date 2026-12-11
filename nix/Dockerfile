@@ -12,8 +12,8 @@ ENV NIX_CONFIG="experimental-features = nix-command flakes" \
     GSK_RENDERER=cairo \
     GIO_EXTRA_MODULES=/nix/var/nix/profiles/runtime/lib/gio/modules \
     TZDIR=/nix/var/nix/profiles/runtime/share/zoneinfo \
-    LANG=C.UTF-8 \
-    LC_ALL=C.UTF-8
+    LOCALE_ARCHIVE=/nix/var/nix/profiles/runtime/lib/locale/locale-archive \
+    LANG=C.UTF-8
 
 COPY flake.nix flake.lock runtime.nix computer-use-linux.nix /usr/share/agent-infra-container/nix/
 COPY patches /usr/share/agent-infra-container/nix/patches

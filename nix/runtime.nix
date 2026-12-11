@@ -9,6 +9,19 @@ let
 
   computerUseLinux = pkgs.callPackage ./computer-use-linux.nix { };
 
+  # glibc locale data. glibcLocalesUtf8 only carries en_US.UTF-8, so a Chinese
+  # session could not even call setlocale() and stayed English whatever LANG
+  # said. Ship zh_CN.UTF-8 too: the image still defaults to C.UTF-8 (English),
+  # and a container may opt into Chinese with LANG=zh_CN.UTF-8 in compose.yaml.
+  localeArchive = pkgs.glibcLocales.override {
+    allLocales = false;
+    locales = [
+      "C.UTF-8/UTF-8"
+      "en_US.UTF-8/UTF-8"
+      "zh_CN.UTF-8/UTF-8"
+    ];
+  };
+
   # Allow GNOME Files (Nautilus) to run in this uid-0 development container
   # without breaking D-Bus / AT-SPI authentication.
   nautilusRoot = pkgs.nautilus.overrideAttrs (old: {
@@ -187,6 +200,9 @@ in
       "/share/nix-ld"
       "/share/themes"
       "/share/zoneinfo"
+      # glibc locale archive: LANG/LC_ALL from the environment only take effect
+      # when the locale exists in the archive pointed to by LOCALE_ARCHIVE.
+      "/lib/locale"
       # GIO settings backends. libdconfsettings.so implements the dconf GSettings
       # backend, which is the one GTK 4 reads; without it GTK 4 apps fall back to
       # the compiled-in defaults (Adwaita) whatever gsettings says.
@@ -247,6 +263,7 @@ in
       labwcAdwaita
       lbzip2
       lean4
+      localeArchive
       lsof
       nautilusRoot
       net-tools
