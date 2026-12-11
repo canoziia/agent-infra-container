@@ -16,6 +16,7 @@ ENV NIX_CONFIG="experimental-features = nix-command flakes" \
     LC_ALL=C.UTF-8
 
 COPY flake.nix flake.lock runtime.nix computer-use-linux.nix /usr/share/agent-infra-container/nix/
+COPY patches /usr/share/agent-infra-container/nix/patches
 RUN cd /usr/share/agent-infra-container/nix \
  && HOME=/root nix profile add .#runtimeEnv --profile /nix/var/nix/profiles/runtime \
  && setup="$(nix build .#setup --no-link --print-out-paths)" \

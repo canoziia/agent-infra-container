@@ -1,0 +1,883 @@
+diff --git a/src/abs_pointer.rs b/src/abs_pointer.rs
+index c9c7975..1f2dff4 100644
+--- a/src/abs_pointer.rs
++++ b/src/abs_pointer.rs
+@@ -190,6 +190,24 @@ impl AbsPointer {
+             }
+             None => geometry.axis_maxima(),
+         };
++        let extent_width = max_x.saturating_add(1).max(1) as u32;
++        let extent_height = max_y.saturating_add(1).max(1) as u32;
++
++        // Headless wlroots sessions (WLR_BACKENDS=headless) do not read
++        // /dev/uinput via libinput; prefer zwlr_virtual_pointer_manager_v1
++        // directly when available.
++        if crate::wlr_pointer::prefer_wlr_virtual_pointer() {
++            if let Ok(device) =
++                crate::wlr_pointer::WlrVirtualPointerDevice::create(extent_width, extent_height)
++            {
++                return Ok(Self {
++                    device: Box::new(device),
++                    geometry,
++                    placement,
++                });
++            }
++        }
++
+         // value, min, max, fuzz, flat, resolution. resolution=1 unit/px.
+         let abs_x =
+             UinputAbsSetup::new(AbsoluteAxisCode::ABS_X, AbsInfo::new(0, 0, max_x, 0, 0, 1));
+@@ -201,22 +219,41 @@ impl AbsPointer {
+             props,
+         } = DeviceCapabilities::new();
+ 
+-        let device = VirtualDevice::builder()
+-            .context("uinput builder (is /dev/uinput writable?)")?
+-            .name("computer-use-linux absolute pointer")
+-            .with_properties(&props)?
+-            .with_absolute_axis(&abs_x)?
+-            .with_absolute_axis(&abs_y)?
+-            .with_relative_axes(&relative_axes)?
+-            .with_keys(&keys)?
+-            .build()
+-            .context("failed to create uinput absolute pointer device")?;
+-
+-        // Give udev/libinput time to enumerate the new device.
+-        sleep(Duration::from_millis(500));
++        let uinput_result = VirtualDevice::builder()
++            .context("uinput builder (is /dev/uinput writable?)")
++            .and_then(|builder| {
++                builder
++                    .name("computer-use-linux absolute pointer")
++                    .with_properties(&props)?
++                    .with_absolute_axis(&abs_x)?
++                    .with_absolute_axis(&abs_y)?
++                    .with_relative_axes(&relative_axes)?
++                    .with_keys(&keys)?
++                    .build()
++                    .context("failed to create uinput absolute pointer device")
++            });
++
++        let device: Box<dyn PointerEvents> = match uinput_result {
++            Ok(device) => {
++                // Give udev/libinput time to enumerate the new device.
++                sleep(Duration::from_millis(500));
++                Box::new(device)
++            }
++            Err(uinput_error) => match crate::wlr_pointer::WlrVirtualPointerDevice::create(
++                extent_width,
++                extent_height,
++            ) {
++                Ok(device) => Box::new(device),
++                Err(wlr_error) => {
++                    return Err(anyhow!(
++                        "{uinput_error:#}; Wayland virtual-pointer fallback also failed: {wlr_error:#}"
++                    ));
++                }
++            },
++        };
+ 
+         Ok(Self {
+-            device: Box::new(device),
++            device,
+             geometry,
+             placement,
+         })
+diff --git a/src/diagnostics.rs b/src/diagnostics.rs
+index a39b900..979583d 100644
+--- a/src/diagnostics.rs
++++ b/src/diagnostics.rs
+@@ -192,6 +192,10 @@ pub struct InputReport {
+     pub wtype: Check,
+     /// Selkies pixelflux computer-use server. Detail is the port only.
+     pub pixelflux: Check,
++    /// Wayland wlroots virtual-pointer protocol (zwlr_virtual_pointer_manager_v1).
++    /// Enables absolute pointer input on wlroots compositors (labwc, Sway,
++    /// Hyprland, river) without /dev/uinput, including headless containers.
++    pub wlr_virtual_pointer: Check,
+ }
+ 
+ #[derive(Debug, Clone, Serialize, JsonSchema)]
+@@ -365,8 +369,11 @@ fn capability_map_with_portal_keyboard(
+     if input.pixelflux.ok {
+         input_backends.push("pixelflux".to_string());
+     }
+-    // Absolute uinput pointer: accurate, non-blocking of coordinates; preferred.
+-    if input.uinput.ok && platform_is_wayland(platform) && !is_cosmic_wayland_platform(platform) {
++    // Absolute pointer (uinput or wlroots virtual-pointer): accurate, non-blocking of coordinates; preferred.
++    if (input.uinput.ok || input.wlr_virtual_pointer.ok)
++        && platform_is_wayland(platform)
++        && !is_cosmic_wayland_platform(platform)
++    {
+         input_backends.push("abs_pointer".to_string());
+     }
+     let force_ydotool = env_flag_enabled_any(FORCE_YDOTOOL_KEYBOARD_ENV_KEYS);
+@@ -995,6 +1002,13 @@ fn pixelflux_check() -> Check {
+     }
+ }
+ 
++fn wlr_virtual_pointer_check() -> Check {
++    match crate::wlr_pointer::probe() {
++        Ok(detail) => Check::ok(detail),
++        Err(error) => Check::fail(format!("{error:#}")),
++    }
++}
++
+ fn input_report() -> InputReport {
+     InputReport {
+         ydotool: match ydotool::ensure_supported() {
+@@ -1007,6 +1021,7 @@ fn input_report() -> InputReport {
+         xdotool: command_path_check("xdotool"),
+         wtype: command_path_check("wtype"),
+         pixelflux: pixelflux_check(),
++        wlr_virtual_pointer: wlr_virtual_pointer_check(),
+     }
+ }
+ 
+@@ -2118,6 +2133,7 @@ pub(crate) mod tests {
+             xdotool: Check::fail("missing xdotool"),
+             wtype: Check::fail("missing wtype"),
+             pixelflux: Check::fail("PIXELFLUX_CU is not set"),
++            wlr_virtual_pointer: Check::fail("zwlr_virtual_pointer_manager_v1 is not advertised"),
+         }
+     }
+ 
+@@ -2245,6 +2261,7 @@ pub(crate) mod tests {
+             xdotool: Check::ok("xdotool"),
+             wtype: Check::fail("missing wtype"),
+             pixelflux: Check::fail("PIXELFLUX_CU is not set"),
++            wlr_virtual_pointer: Check::fail("zwlr_virtual_pointer_manager_v1 is not advertised"),
+         };
+ 
+         let capabilities = capability_map(
+@@ -2340,6 +2357,27 @@ pub(crate) mod tests {
+         assert_eq!(capabilities.preferred.input.as_deref(), Some("ydotool"));
+     }
+ 
++    #[test]
++    fn wlr_virtual_pointer_advertises_abs_pointer_without_uinput() {
++        let mut platform = platform_report();
++        platform.xdg_current_desktop = Some("wlroots".to_string());
++        let portals = portal_report(Check::fail("missing"));
++        let accessibility = accessibility_report(Check::ok("bus"), Check::ok("true"));
++        let windowing = windowing_report(true, true);
++        let mut input = input_report_parts(
++            Check::fail("missing"),
++            Check::fail("not running"),
++            Check::fail("missing"),
++            Check::fail("/dev/uinput: No such file or directory"),
++        );
++        input.wtype = Check::ok("/usr/bin/wtype");
++        input.wlr_virtual_pointer = Check::ok("zwlr_virtual_pointer_manager_v1 v2");
++
++        let capabilities = capability_map(&platform, &portals, &accessibility, &windowing, &input);
++
++        assert_eq!(capabilities.input, ["abs_pointer", "wtype"]);
++    }
++
+     #[test]
+     fn writable_uinput_advertises_abs_pointer_first() {
+         let platform = platform_report();
+@@ -2620,6 +2658,7 @@ pub(crate) mod tests {
+             xdotool: Check::ok("xdotool"),
+             wtype: Check::fail("missing wtype"),
+             pixelflux: Check::fail("PIXELFLUX_CU is not set"),
++            wlr_virtual_pointer: Check::fail("zwlr_virtual_pointer_manager_v1 is not advertised"),
+         };
+ 
+         let capabilities = capability_map(
+diff --git a/src/lib.rs b/src/lib.rs
+index 1d5b509..3c7cf62 100644
+--- a/src/lib.rs
++++ b/src/lib.rs
+@@ -35,6 +35,7 @@ mod virtual_pen;
+ mod windowing;
+ mod windows;
+ mod wlr_outputs;
++mod wlr_pointer;
+ mod x11_display;
+ mod ydotool;
+ 
+diff --git a/src/server.rs b/src/server.rs
+index 2ad48f7..d414c2a 100644
+--- a/src/server.rs
++++ b/src/server.rs
+@@ -298,7 +298,7 @@ pub struct ComputerUseLinux {
+     portal_keyboard_session: Arc<Mutex<Option<PortalKeyboardSession>>>,
+     portal_clipboard_session:
+         Arc<tokio::sync::Mutex<Option<crate::remote_desktop::PortalClipboardSession>>>,
+-    /// Lazily-created uinput absolute pointer (preferred coordinate backend).
++    /// Lazily-created absolute pointer (preferred coordinate backend).
+     abs_pointer: Arc<Mutex<Option<crate::abs_pointer::AbsPointer>>>,
+     portal_session_init_lock: Arc<tokio::sync::Mutex<()>>,
+     input_operation_lock: Arc<tokio::sync::Mutex<()>>,
+@@ -361,7 +361,7 @@ enum PointerRoute {
+     /// screen, then moves it to the monitor it came from or lets it sit in
+     /// the dead space.
+     X11,
+-    /// The uinput absolute pointer. The device clamps to the capture and the
++    /// The absolute pointer. The device clamps to the capture and the
+     /// clamp note says so; the compositor places a point in a monitor gap.
+     Uinput,
+     /// The remote desktop portal refuses a point on no shared monitor.
+@@ -1596,7 +1596,7 @@ impl ComputerUseLinux {
+             .await
+     }
+ 
+-    /// Lazily create the uinput absolute pointer, sizing its ABS range to the
++    /// Lazily create the absolute pointer, sizing its ABS range to the
+     /// full capture's pixel dimensions. This preserves the coordinate space
+     /// used by click/scroll/drag, independently of logical monitor scaling.
+     /// Explicit backend overrides skip this device, including a cached one.
+@@ -2249,7 +2249,7 @@ impl ComputerUseLinux {
+                 received,
+             });
+         }
+-        // Preferred backend: the uinput absolute pointer. Unlike ydotool's
++        // Preferred backend: the absolute pointer. Unlike ydotool's
+         // relative-only device (faked `--absolute` via pin-to-corner + relative
+         // move, which acceleration + fractional scaling distort) and unlike the
+         // portal (per-monitor coordinate scaling + an approval dialog), the
+@@ -3325,7 +3325,7 @@ impl ComputerUseLinux {
+                 .await;
+             return Json(with_notes(output, notes));
+         }
+-        // Preferred backend: the uinput absolute pointer (accurate landing).
++        // Preferred backend: the absolute pointer (accurate landing).
+         let abs_pointer_ready = match self.ensure_abs_pointer().await {
+             Ok(ready) => ready,
+             Err(failure) => {
+@@ -3354,7 +3354,7 @@ impl ComputerUseLinux {
+                         ok: true,
+                         implemented: true,
+                         action: "drag".to_string(),
+-                        message: "Action sent through the uinput absolute pointer.".to_string(),
++                        message: "Action sent through the absolute pointer.".to_string(),
+                         received,
+                     },
+                     notes,
+@@ -13460,7 +13460,7 @@ fn unsafe_pointer_fallback(action: &str, received: Option<serde_json::Value>) ->
+         ok: false,
+         implemented: true,
+         action: action.to_string(),
+-        message: "Coordinate input was not sent: ydotool cannot position the pointer accurately on Wayland. Enable the uinput absolute pointer with working screenshot capture, or use COMPUTER_USE_LINUX_FORCE_PORTAL_POINTER=1 with an approved desktop portal session. Remove COMPUTER_USE_LINUX_FORCE_YDOTOOL_POINTER if set.".to_string(),
++        message: "Coordinate input was not sent: ydotool cannot position the pointer accurately on Wayland. Enable the absolute pointer with working screenshot capture, or use COMPUTER_USE_LINUX_FORCE_PORTAL_POINTER=1 with an approved desktop portal session. Remove COMPUTER_USE_LINUX_FORCE_YDOTOOL_POINTER if set.".to_string(),
+         received,
+     }
+ }
+@@ -13553,7 +13553,7 @@ fn kwin_abs_pointer_not_sent(
+         implemented: true,
+         action: "click".to_string(),
+         message: format!(
+-            "click was not sent: KWin mapped element_index {element_index}, but the uinput absolute pointer could not be used: {}. No pointer event was emitted.{}",
++            "click was not sent: KWin mapped element_index {element_index}, but the absolute pointer could not be used: {}. No pointer event was emitted.{}",
+             failure.detail,
+             failure.retry_note(
+                 &format!("A retry of element_index {element_index}"),
+@@ -13576,10 +13576,10 @@ fn abs_pointer_result(
+                 implemented: true,
+                 action: action.to_string(),
+                 message: if action == "scroll" {
+-                    "Pointer positioned and wheel sent through the uinput absolute pointer."
++                    "Pointer positioned and wheel sent through the absolute pointer."
+                         .to_string()
+                 } else {
+-                    "Action sent through the uinput absolute pointer.".to_string()
++                    "Action sent through the absolute pointer.".to_string()
+                 },
+                 received,
+             },
+@@ -13910,7 +13910,7 @@ fn abs_pointer_clamp_note(
+ ) -> Option<String> {
+     (landing.requested != landing.emitted).then(|| {
+         format!(
+-            "Requested {name} {},{} was clamped to {},{} by the uinput absolute pointer.",
++            "Requested {name} {},{} was clamped to {},{} by the absolute pointer.",
+             landing.requested.0, landing.requested.1, landing.emitted.0, landing.emitted.1
+         )
+     })
+@@ -16143,7 +16143,7 @@ case "$*" in *"-- 5001 1301"*) echo "xdotool: test failure" >&2; exit 1 ;; esac
+                     .unwrap_err();
+                 assert_eq!(
+                     output.message,
+-                    "click was not sent: KWin mapped element_index 4, but the uinput absolute pointer could not be used: cached absolute-pointer geometry was stale for the 1920x1080 raw capture and the device could not be recreated: unit tests do not create real uinput devices. No pointer event was emitted. The stale device was removed. A retry of element_index 4 sizes a new device to a fresh screenshot; if that fails, it is not sent, since ydotool cannot position the pointer accurately on Wayland."
++                    "click was not sent: KWin mapped element_index 4, but the absolute pointer could not be used: cached absolute-pointer geometry was stale for the 1920x1080 raw capture and the device could not be recreated: unit tests do not create real uinput devices. No pointer event was emitted. The stale device was removed. A retry of element_index 4 sizes a new device to a fresh screenshot; if that fails, it is not sent, since ydotool cannot position the pointer accurately on Wayland."
+                 );
+                 assert!(backend.abs_pointer.lock().unwrap().is_none());
+ 
+@@ -16192,7 +16192,7 @@ case "$*" in *"-- 5001 1301"*) echo "xdotool: test failure" >&2; exit 1 ;; esac
+                     assert!(result.ok, "{direction}: {}", result.message);
+                     assert_eq!(
+                         result.message,
+-                        "Pointer positioned and wheel sent through the uinput absolute pointer."
++                        "Pointer positioned and wheel sent through the absolute pointer."
+                     );
+                 }
+                 // The move comes first, then the wheel, from one device.
+@@ -16375,7 +16375,7 @@ case "$*" in *"-- 5001 1301"*) echo "xdotool: test failure" >&2; exit 1 ;; esac
+                 assert!(result.ok, "{}", result.message);
+                 let off_capture = if uinput {
+                     // The device clamps the point into the gap.
+-                    "Requested coordinate 5000,1300 was clamped to 4479,1300 by the uinput absolute pointer. WARNING: coordinate 4479,1300 is on no monitor of the captured desktop (4480x1440); the input landed at a monitor edge or on no visible pixel."
++                    "Requested coordinate 5000,1300 was clamped to 4479,1300 by the absolute pointer. WARNING: coordinate 4479,1300 is on no monitor of the captured desktop (4480x1440); the input landed at a monitor edge or on no visible pixel."
+                 } else {
+                     // The X server clamps the point into the gap.
+                     "WARNING: coordinate 5000,1300 is outside the captured desktop (4480x1440); the X server keeps the pointer on the screen, but the nearest point there, 4479,1300, is on no monitor, so the input landed at a monitor edge or on no visible pixel."
+@@ -16438,7 +16438,7 @@ case "$*" in *"-- 5001 1301"*) echo "xdotool: test failure" >&2; exit 1 ;; esac
+                     .0;
+                 assert!(result.ok, "{}", result.message);
+                 let start = if uinput {
+-                    "Requested start coordinate 5000,500 was clamped to 4479,500 by the uinput absolute pointer."
++                    "Requested start coordinate 5000,500 was clamped to 4479,500 by the absolute pointer."
+                 } else {
+                     "WARNING: start coordinate 5000,500 is outside the captured desktop (4480x1440); the X server keeps the pointer on the screen, so the input landed at an edge instead."
+                 };
+@@ -16455,7 +16455,7 @@ case "$*" in *"-- 5001 1301"*) echo "xdotool: test failure" >&2; exit 1 ;; esac
+                     .0;
+                 assert!(result.ok, "{}", result.message);
+                 let end = if uinput {
+-                    "Requested end coordinate 5000,1300 was clamped to 4479,1300 by the uinput absolute pointer. WARNING: end coordinate 4479,1300 is on no monitor of the captured desktop (4480x1440); the input landed at a monitor edge or on no visible pixel."
++                    "Requested end coordinate 5000,1300 was clamped to 4479,1300 by the absolute pointer. WARNING: end coordinate 4479,1300 is on no monitor of the captured desktop (4480x1440); the input landed at a monitor edge or on no visible pixel."
+                 } else {
+                     "WARNING: end coordinate 5000,1300 is outside the captured desktop (4480x1440); the X server keeps the pointer on the screen, but the nearest point there, 4479,1300, is on no monitor, so the input landed at a monitor edge or on no visible pixel."
+                 };
+@@ -18035,7 +18035,7 @@ esac
+                 }
+             ),
+             Some(
+-                "Requested coordinate 1920,1080 was clamped to 1919,1079 by the uinput absolute pointer."
++                "Requested coordinate 1920,1080 was clamped to 1919,1079 by the absolute pointer."
+                     .to_string()
+             )
+         );
+@@ -19677,7 +19677,7 @@ esac
+         // not name it again (#396).
+         assert!(
+             uinput.message.starts_with(
+-                "Action sent through the uinput absolute pointer. Requested coordinate 3840,2160 was clamped to 3839,2159 by the uinput absolute pointer. KWin element coordinate mapping: capture 3840,2160;"
++                "Action sent through the absolute pointer. Requested coordinate 3840,2160 was clamped to 3839,2159 by the absolute pointer. KWin element coordinate mapping: capture 3840,2160;"
+             ),
+             "{}",
+             uinput.message
+@@ -19742,7 +19742,7 @@ esac
+         assert!(!output.ok);
+         assert_eq!(
+             output.message,
+-            "click was not sent: KWin mapped element_index 2, but the uinput absolute pointer could not be used: cached absolute-pointer geometry was stale for the 3840x2160 raw capture and the device could not be recreated: uinput unavailable. No pointer event was emitted. The stale device was removed. A retry of element_index 2 sizes a new device to a fresh screenshot; if that fails, it goes through the remote desktop portal."
++            "click was not sent: KWin mapped element_index 2, but the absolute pointer could not be used: cached absolute-pointer geometry was stale for the 3840x2160 raw capture and the device could not be recreated: uinput unavailable. No pointer event was emitted. The stale device was removed. A retry of element_index 2 sizes a new device to a fresh screenshot; if that fails, it goes through the remote desktop portal."
+         );
+ 
+         // A poisoned lock dropped no device, so there is no retry to name.
+diff --git a/src/wlr_pointer.rs b/src/wlr_pointer.rs
+new file mode 100644
+index 0000000..5dcb860
+--- /dev/null
++++ b/src/wlr_pointer.rs
+@@ -0,0 +1,507 @@
++//! Wayland wlroots virtual pointer (`zwlr_virtual_pointer_manager_v1`).
++//!
++//! Provides absolute pointer motion, clicks, drags, and wheel scrolling over
++//! the compositor's Wayland socket without `/dev/uinput`. This works on
++//! wlroots compositors (labwc, Sway, Hyprland, river) in unprivileged or
++//! headless containers (`WLR_BACKENDS=headless`) where kernel uinput devices
++//! are absent or ignored by the compositor.
++
++use std::io;
++use std::os::fd::AsRawFd;
++use std::path::PathBuf;
++use std::time::{Duration, Instant};
++
++use anyhow::{anyhow, Context, Result};
++use evdev::{AbsoluteAxisCode, EventType, InputEvent, RelativeAxisCode};
++use wayland_client::protocol::{wl_callback, wl_pointer, wl_registry, wl_seat};
++use wayland_client::{Connection, Dispatch, EventQueue, Proxy, QueueHandle};
++use wayland_protocols_wlr::virtual_pointer::v1::client::{
++    zwlr_virtual_pointer_manager_v1 as pointer_manager,
++    zwlr_virtual_pointer_v1 as virtual_pointer,
++};
++
++use crate::abs_pointer::PointerEvents;
++
++const CONNECT_TIMEOUT: Duration = Duration::from_secs(2);
++const PROBE_TIMEOUT: Duration = Duration::from_millis(1500);
++const SYNC_TIMEOUT: Duration = Duration::from_secs(2);
++const DROP_TIMEOUT: Duration = Duration::from_millis(500);
++
++/// Explicit opt-in, mirroring the `COMPUTER_USE_LINUX_FORCE_PORTAL_POINTER`
++/// naming the server already uses for its other pointer backends.
++const FORCE_WLR_VIRTUAL_POINTER_ENV: &str = "COMPUTER_USE_LINUX_FORCE_WLR_VIRTUAL_POINTER";
++
++/// Returns true when the wlroots virtual pointer should replace the uinput
++/// absolute pointer.
++///
++/// The virtual pointer is taken when `/dev/uinput` cannot be opened, since the
++/// compositor's own protocol is then the only absolute route; it is also taken
++/// when the session runs a headless wlroots backend, where libinput never reads
++/// a new uinput device even though `/dev/uinput` is writable.
++pub(crate) fn prefer_wlr_virtual_pointer() -> bool {
++    if env_flag_on(FORCE_WLR_VIRTUAL_POINTER_ENV) {
++        return true;
++    }
++    if !uinput_writable() {
++        return probe().is_ok();
++    }
++    std::env::var("WLR_BACKENDS")
++        .ok()
++        .is_some_and(|value| wlr_backends_is_headless(&value))
++}
++
++fn env_flag_on(name: &str) -> bool {
++    std::env::var_os(name).is_some_and(|value| {
++        let value = value.to_string_lossy();
++        !value.is_empty() && value != "0"
++    })
++}
++
++fn uinput_writable() -> bool {
++    std::fs::OpenOptions::new()
++        .write(true)
++        .open("/dev/uinput")
++        .is_ok()
++}
++
++fn wlr_backends_is_headless(value: &str) -> bool {
++    value
++        .split(',')
++        .map(str::trim)
++        .any(|backend| backend.eq_ignore_ascii_case("headless"))
++}
++
++/// Probe whether the active Wayland compositor advertises
++/// `zwlr_virtual_pointer_manager_v1`.
++pub(crate) fn probe() -> Result<String> {
++    if cfg!(test) {
++        anyhow::bail!("unit tests do not probe live Wayland virtual pointers");
++    }
++    let conn = connect_wayland(PROBE_TIMEOUT)?;
++    let mut queue = conn.new_event_queue::<State>();
++    let mut state = State::default();
++    let qh = queue.handle();
++    let _registry = conn.display().get_registry(&qh, ());
++    bounded_sync(
++        &conn,
++        &mut queue,
++        &mut state,
++        Instant::now() + PROBE_TIMEOUT,
++        "wlr virtual pointer probe",
++    )?;
++    let Some(version) = state.manager_version else {
++        anyhow::bail!("zwlr_virtual_pointer_manager_v1 is not advertised by the compositor");
++    };
++    Ok(format!("zwlr_virtual_pointer_manager_v1 v{version}"))
++}
++
++#[derive(Default)]
++struct State {
++    manager: Option<pointer_manager::ZwlrVirtualPointerManagerV1>,
++    manager_version: Option<u32>,
++    seat: Option<wl_seat::WlSeat>,
++    sync_done: bool,
++}
++
++impl Dispatch<wl_registry::WlRegistry, ()> for State {
++    fn event(
++        state: &mut Self,
++        registry: &wl_registry::WlRegistry,
++        event: wl_registry::Event,
++        _: &(),
++        _: &Connection,
++        qh: &QueueHandle<Self>,
++    ) {
++        if let wl_registry::Event::Global {
++            name,
++            interface,
++            version,
++        } = event
++        {
++            if interface == pointer_manager::ZwlrVirtualPointerManagerV1::interface().name
++                && state.manager.is_none()
++            {
++                let bound_version = version.min(2);
++                state.manager = Some(registry.bind::<pointer_manager::ZwlrVirtualPointerManagerV1, _, _>(
++                    name,
++                    bound_version,
++                    qh,
++                    (),
++                ));
++                state.manager_version = Some(bound_version);
++            } else if interface == wl_seat::WlSeat::interface().name && state.seat.is_none() {
++                state.seat = Some(registry.bind::<wl_seat::WlSeat, _, _>(
++                    name,
++                    version.min(7),
++                    qh,
++                    (),
++                ));
++            }
++        }
++    }
++}
++
++impl Dispatch<wl_callback::WlCallback, ()> for State {
++    fn event(
++        state: &mut Self,
++        _: &wl_callback::WlCallback,
++        event: wl_callback::Event,
++        _: &(),
++        _: &Connection,
++        _: &QueueHandle<Self>,
++    ) {
++        if matches!(event, wl_callback::Event::Done { .. }) {
++            state.sync_done = true;
++        }
++    }
++}
++
++impl Dispatch<wl_seat::WlSeat, ()> for State {
++    fn event(
++        _: &mut Self,
++        _: &wl_seat::WlSeat,
++        _: wl_seat::Event,
++        _: &(),
++        _: &Connection,
++        _: &QueueHandle<Self>,
++    ) {
++    }
++}
++
++impl Dispatch<pointer_manager::ZwlrVirtualPointerManagerV1, ()> for State {
++    fn event(
++        _: &mut Self,
++        _: &pointer_manager::ZwlrVirtualPointerManagerV1,
++        _: pointer_manager::Event,
++        _: &(),
++        _: &Connection,
++        _: &QueueHandle<Self>,
++    ) {
++    }
++}
++
++impl Dispatch<virtual_pointer::ZwlrVirtualPointerV1, ()> for State {
++    fn event(
++        _: &mut Self,
++        _: &virtual_pointer::ZwlrVirtualPointerV1,
++        _: virtual_pointer::Event,
++        _: &(),
++        _: &Connection,
++        _: &QueueHandle<Self>,
++    ) {
++    }
++}
++
++/// Virtual pointer backed by `zwlr_virtual_pointer_v1`, implementing
++/// [`PointerEvents`] so `AbsPointer` can drive it transparently.
++pub(crate) struct WlrVirtualPointerDevice {
++    conn: Connection,
++    queue: EventQueue<State>,
++    state: State,
++    pointer: virtual_pointer::ZwlrVirtualPointerV1,
++    extent_width: u32,
++    extent_height: u32,
++    last_x: i32,
++    last_y: i32,
++    started_at: Instant,
++    dead: bool,
++}
++
++impl WlrVirtualPointerDevice {
++    pub(crate) fn create(extent_width: u32, extent_height: u32) -> Result<Self> {
++        let extent_width = extent_width.max(1);
++        let extent_height = extent_height.max(1);
++        let conn = connect_wayland(CONNECT_TIMEOUT)?;
++        let mut queue = conn.new_event_queue::<State>();
++        let mut state = State::default();
++        let qh = queue.handle();
++        let _registry = conn.display().get_registry(&qh, ());
++        bounded_sync(
++            &conn,
++            &mut queue,
++            &mut state,
++            Instant::now() + CONNECT_TIMEOUT,
++            "wlr virtual pointer registry sync",
++        )?;
++
++        let manager = state
++            .manager
++            .as_ref()
++            .ok_or_else(|| anyhow!("compositor does not advertise zwlr_virtual_pointer_manager_v1"))?;
++        let pointer = manager.create_virtual_pointer(state.seat.as_ref(), &qh, ());
++        bounded_sync(
++            &conn,
++            &mut queue,
++            &mut state,
++            Instant::now() + CONNECT_TIMEOUT,
++            "wlr virtual pointer creation",
++        )?;
++
++        Ok(Self {
++            conn,
++            queue,
++            state,
++            pointer,
++            extent_width,
++            extent_height,
++            last_x: 0,
++            last_y: 0,
++            started_at: Instant::now(),
++            dead: false,
++        })
++    }
++
++    fn timestamp_ms(&self) -> u32 {
++        self.started_at.elapsed().as_millis() as u32
++    }
++}
++
++/// Convert evdev wheel notches (`dx`: +right, `dy`: +up) into Wayland
++/// `(axis, discrete_steps)` pairs where VerticalScroll is +down and
++/// HorizontalScroll is +right.
++fn evdev_wheel_to_wayland(dx: i32, dy: i32) -> [(wl_pointer::Axis, i32); 2] {
++    [
++        (wl_pointer::Axis::VerticalScroll, dy.saturating_neg()),
++        (wl_pointer::Axis::HorizontalScroll, dx),
++    ]
++}
++
++impl PointerEvents for WlrVirtualPointerDevice {
++    fn emit(&mut self, events: &[InputEvent]) -> io::Result<()> {
++        if self.dead {
++            return Err(io::Error::new(
++                io::ErrorKind::BrokenPipe,
++                "wlr virtual pointer connection is closed",
++            ));
++        }
++
++        let time = self.timestamp_ms();
++        let mut abs_x: Option<i32> = None;
++        let mut abs_y: Option<i32> = None;
++        let mut wheel_dx: i32 = 0;
++        let mut wheel_dy: i32 = 0;
++        let mut buttons: Vec<(u32, wl_pointer::ButtonState)> = Vec::new();
++
++        for event in events {
++            match event.event_type() {
++                EventType::ABSOLUTE => {
++                    if event.code() == AbsoluteAxisCode::ABS_X.0 {
++                        abs_x = Some(event.value());
++                    } else if event.code() == AbsoluteAxisCode::ABS_Y.0 {
++                        abs_y = Some(event.value());
++                    }
++                }
++                EventType::KEY => {
++                    let state = if event.value() != 0 {
++                        wl_pointer::ButtonState::Pressed
++                    } else {
++                        wl_pointer::ButtonState::Released
++                    };
++                    buttons.push((u32::from(event.code()), state));
++                }
++                EventType::RELATIVE => {
++                    if event.code() == RelativeAxisCode::REL_HWHEEL.0 {
++                        wheel_dx = wheel_dx.saturating_add(event.value());
++                    } else if event.code() == RelativeAxisCode::REL_WHEEL.0 {
++                        wheel_dy = wheel_dy.saturating_add(event.value());
++                    }
++                }
++                _ => {}
++            }
++        }
++
++        let mut sent = false;
++
++        if abs_x.is_some() || abs_y.is_some() {
++            let x = abs_x.unwrap_or(self.last_x).clamp(0, self.extent_width.saturating_sub(1) as i32);
++            let y = abs_y.unwrap_or(self.last_y).clamp(0, self.extent_height.saturating_sub(1) as i32);
++            self.last_x = x;
++            self.last_y = y;
++            self.pointer.motion_absolute(
++                time,
++                x as u32,
++                y as u32,
++                self.extent_width,
++                self.extent_height,
++            );
++            sent = true;
++        }
++
++        for (code, state) in buttons {
++            self.pointer.button(time, code, state);
++            sent = true;
++        }
++
++        for (axis, steps) in evdev_wheel_to_wayland(wheel_dx, wheel_dy) {
++            if steps == 0 {
++                continue;
++            }
++            self.pointer.axis_source(wl_pointer::AxisSource::Wheel);
++            self.pointer
++                .axis_discrete(time, axis, f64::from(steps) * 15.0, steps);
++            sent = true;
++        }
++
++        if sent {
++            self.pointer.frame();
++            if let Err(error) = bounded_sync(
++                &self.conn,
++                &mut self.queue,
++                &mut self.state,
++                Instant::now() + SYNC_TIMEOUT,
++                "wlr virtual pointer emit",
++            ) {
++                self.dead = true;
++                return Err(io::Error::other(format!("{error:#}")));
++            }
++        }
++
++        Ok(())
++    }
++}
++
++impl Drop for WlrVirtualPointerDevice {
++    fn drop(&mut self) {
++        self.pointer.destroy();
++        if let Some(manager) = self.state.manager.take() {
++            manager.destroy();
++        }
++        if let Some(seat) = self.state.seat.take() {
++            seat.release();
++        }
++        if !self.dead {
++            let _ = bounded_sync(
++                &self.conn,
++                &mut self.queue,
++                &mut self.state,
++                Instant::now() + DROP_TIMEOUT,
++                "wlr virtual pointer drop",
++            );
++        }
++    }
++}
++
++fn connect_wayland(timeout: Duration) -> Result<Connection> {
++    // Open a dedicated connection without consuming an inherited WAYLAND_SOCKET.
++    let display = PathBuf::from(
++        std::env::var_os("WAYLAND_DISPLAY").context("WAYLAND_DISPLAY is not set")?,
++    );
++    let path = if display.is_absolute() {
++        display
++    } else {
++        let runtime = PathBuf::from(
++            std::env::var_os("XDG_RUNTIME_DIR").context("XDG_RUNTIME_DIR is not set")?,
++        );
++        anyhow::ensure!(
++            runtime.is_absolute(),
++            "XDG_RUNTIME_DIR is not an absolute path"
++        );
++        runtime.join(display)
++    };
++    let socket = crate::x11_display::connect_unix(
++        path.to_str()
++            .context("Wayland socket path is not valid UTF-8")?,
++        Instant::now() + timeout,
++    )?;
++    Connection::from_socket(socket).context("Wayland connection failed")
++}
++
++fn bounded_sync(
++    conn: &Connection,
++    queue: &mut EventQueue<State>,
++    state: &mut State,
++    deadline: Instant,
++    action: &str,
++) -> Result<()> {
++    state.sync_done = false;
++    let qh = queue.handle();
++    conn.display().sync(&qh, ());
++    loop {
++        anyhow::ensure!(Instant::now() < deadline, "{action} timed out");
++        queue
++            .dispatch_pending(state)
++            .with_context(|| format!("{action}: Wayland dispatch failed"))?;
++        if state.sync_done {
++            return Ok(());
++        }
++        queue
++            .flush()
++            .with_context(|| format!("{action}: Wayland flush failed"))?;
++        if let Some(guard) = queue.prepare_read() {
++            let mut fd = libc::pollfd {
++                fd: guard.connection_fd().as_raw_fd(),
++                events: libc::POLLIN,
++                revents: 0,
++            };
++            let remaining = deadline.saturating_duration_since(Instant::now());
++            let millis = remaining.as_millis().min(i32::MAX as u128) as i32;
++            // SAFETY: fd describes one live Wayland connection owned by this call.
++            let ready = unsafe { libc::poll(&mut fd, 1, millis) };
++            anyhow::ensure!(ready != 0, "{action} timed out");
++            if ready < 0 {
++                let err = io::Error::last_os_error();
++                if err.kind() == io::ErrorKind::Interrupted {
++                    continue;
++                }
++                return Err(err).with_context(|| format!("{action}: poll failed"));
++            }
++            guard
++                .read()
++                .with_context(|| format!("{action}: Wayland read failed"))?;
++        }
++    }
++}
++
++#[cfg(test)]
++mod tests {
++    use super::{
++        env_flag_on, evdev_wheel_to_wayland, wlr_backends_is_headless,
++        FORCE_WLR_VIRTUAL_POINTER_ENV,
++    };
++    use wayland_client::protocol::wl_pointer;
++
++    #[test]
++    fn detects_headless_in_wlr_backends() {
++        assert!(wlr_backends_is_headless("headless"));
++        assert!(wlr_backends_is_headless("drm,headless"));
++        assert!(wlr_backends_is_headless(" HEADLESS "));
++        assert!(!wlr_backends_is_headless("drm,libinput"));
++        assert!(!wlr_backends_is_headless(""));
++    }
++
++    #[test]
++    fn converts_evdev_wheel_notches_to_wayland_axes() {
++        // evdev REL_WHEEL +5 (scroll up) -> Wayland VerticalScroll -5
++        // evdev REL_HWHEEL +3 (scroll right) -> Wayland HorizontalScroll +3
++        assert_eq!(
++            evdev_wheel_to_wayland(3, 5),
++            [
++                (wl_pointer::Axis::VerticalScroll, -5),
++                (wl_pointer::Axis::HorizontalScroll, 3),
++            ]
++        );
++        // evdev REL_WHEEL -5 (scroll down) -> Wayland VerticalScroll +5
++        assert_eq!(
++            evdev_wheel_to_wayland(-2, -5),
++            [
++                (wl_pointer::Axis::VerticalScroll, 5),
++                (wl_pointer::Axis::HorizontalScroll, -2),
++            ]
++        );
++    }
++
++    #[test]
++    fn reads_the_force_flags() {
++        let previous = std::env::var_os(FORCE_WLR_VIRTUAL_POINTER_ENV);
++        std::env::set_var(FORCE_WLR_VIRTUAL_POINTER_ENV, "1");
++        assert!(env_flag_on(FORCE_WLR_VIRTUAL_POINTER_ENV));
++        std::env::set_var(FORCE_WLR_VIRTUAL_POINTER_ENV, "0");
++        assert!(!env_flag_on(FORCE_WLR_VIRTUAL_POINTER_ENV));
++        std::env::set_var(FORCE_WLR_VIRTUAL_POINTER_ENV, "");
++        assert!(!env_flag_on(FORCE_WLR_VIRTUAL_POINTER_ENV));
++        match previous {
++            Some(value) => std::env::set_var(FORCE_WLR_VIRTUAL_POINTER_ENV, value),
++            None => std::env::remove_var(FORCE_WLR_VIRTUAL_POINTER_ENV),
++        }
++    }
++}
