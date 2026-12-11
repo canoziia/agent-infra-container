@@ -9,7 +9,7 @@ supervision, network exposure, authentication, and lifecycle policy.
 
 The main consumer is
 [`darknightlab/pi-web-container`](https://github.com/darknightlab/pi-web-container),
-which starts a headless Wayland desktop (`labwc` + `waybar` + `wayvnc`) and its
+which starts a headless Wayland desktop (`sway` + `waybar` + `wayvnc`) and its
 application services with Supervisor.
 
 ## Prebuilt Linux binary support
@@ -44,26 +44,37 @@ container does not install the changes.
 
 ## Included Wayland desktop & computer-use support
 
-The runtime environment includes a lightweight Wayland stack (`labwc`, `waybar`,
+The runtime environment includes a lightweight Wayland stack (`sway`, `waybar`,
 `ironbar`, `wayvnc`, `swaybg`, `fuzzel`, `grim`, `wtype`, `wl-clipboard`,
-`wlr-randr`, `adw-gtk3`, `labwc-adwaita`, `yaru-theme`, `nautilus`, `gnome-console`,
-`pcmanfm`, `novnc`) and
-[`computer-use-linux`](https://github.com/agent-sh/computer-use-linux),
-allowing a derived image with a running Wayland session to expose native Linux
-desktop control over MCP or CLI.
+`wlr-randr`, `adw-gtk3`, `yaru-theme`, `nautilus`, `gnome-console`, `pcmanfm`,
+`novnc`) and [`cua-driver`](https://github.com/trycua/cua), allowing a derived
+image with a running Wayland session to expose desktop control over MCP or CLI.
 
-The prebuilt `computer-use-linux` release is packaged by
-`nix/computer-use-linux.nix`. The derivation:
+`sway` is the compositor because it is the only wlroots compositor here that
+also gives an automation driver what it needs on Wayland: a control IPC
+(`swaymsg`) to verify and activate an exact window. Composites that expose no
+such channel (labwc) cannot confirm a target window, so a driver refuses to send
+pointer or keyboard input there.
 
-- pins the static musl release version and hashes for x86_64 and aarch64 Linux;
-- installs both `computer-use-linux` and `computer-use-linux-indicator`;
-- provides D-Bus, AT-SPI, `glib.bin` (`gdbus`/`gsettings`), `grim`, and `wtype`
-  for semantic accessibility trees, screenshots, and Wayland input.
+The prebuilt `cua-driver` release is packaged by `nix/cua-driver.nix`. The
+derivation:
 
-This base image intentionally does not start `labwc`, `wayvnc`, or
-`computer-use-linux mcp`. A derived image should launch them under its own
+- pins the release version and hashes for x86_64 and aarch64 Linux;
+- patches the foreign ELF binaries for the Nix store with `autoPatchelfHook`;
+- installs `cua-driver`, `cua-cursor-theme`, the SDK library and the bundled
+  Wayland helper;
+- provides D-Bus, AT-SPI, `glib.bin` (`gdbus`/`gsettings`) and `grim`.
+
+Wayland support is opt-in per process: export
+`CUA_DRIVER_RS_ENABLE_WAYLAND=1` and let the driver see the compositor IPC
+(`SWAYSOCK`, or `HYPRLAND_INSTANCE_SIGNATURE`). Without an IPC socket the driver
+can still observe windows and act on accessibility elements, but it refuses
+pixel and keyboard input because it cannot confirm the target window.
+
+This base image intentionally does not start `sway`, `wayvnc`, or
+`cua-driver mcp`. A derived image should launch them under its own
 supervision and agent MCP configuration so they inherit the session's
-`XDG_RUNTIME_DIR`, `WAYLAND_DISPLAY`, and `DBUS_SESSION_BUS_ADDRESS`.
+`XDG_RUNTIME_DIR`, `WAYLAND_DISPLAY`, `SWAYSOCK`, and `DBUS_SESSION_BUS_ADDRESS`.
 
 ## Build
 
@@ -80,22 +91,22 @@ Build the Docker image from the repository root:
 docker build -t agent-infra-container ./nix
 ```
 
-Build and inspect `computer-use-linux` independently:
+Build and inspect `cua-driver` independently:
 
 ```bash
 cd nix
-nix build .#computerUseLinux
-./result/bin/computer-use-linux --help
+nix build .#cuaDriver
+./result/bin/cua-driver --version
 ```
 
 ## Runtime ownership
 
 A derived image is responsible for all of the following:
 
-- starting and supervising the Wayland compositor (`labwc`), bar (`waybar`),
+- starting and supervising the Wayland compositor (`sway`), bar (`waybar`),
   wallpaper (`swaybg`), and VNC server (`wayvnc` + `novnc`);
 - creating any D-Bus/AT-SPI session needed for semantic accessibility tools;
-- registering `computer-use-linux mcp` with its agent;
+- exporting `SWAYSOCK` and registering `cua-driver mcp` with its agent;
 - securing VNC/noVNC or other remote-access endpoints;
 - handling health checks, logs, signals, and shutdown.
 

@@ -30,7 +30,7 @@
           };
         in
         {
-          inherit (container) runtimeEnv setup computerUseLinux;
+          inherit (container) runtimeEnv setup cuaDriver;
         }
       );
     };

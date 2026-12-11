@@ -15,8 +15,7 @@ ENV NIX_CONFIG="experimental-features = nix-command flakes" \
     LOCALE_ARCHIVE=/nix/var/nix/profiles/runtime/lib/locale/locale-archive \
     LANG=C.UTF-8
 
-COPY flake.nix flake.lock runtime.nix computer-use-linux.nix /usr/share/agent-infra-container/nix/
-COPY patches /usr/share/agent-infra-container/nix/patches
+COPY flake.nix flake.lock runtime.nix cua-driver.nix /usr/share/agent-infra-container/nix/
 RUN cd /usr/share/agent-infra-container/nix \
  && HOME=/root nix profile add .#runtimeEnv --profile /nix/var/nix/profiles/runtime \
  && setup="$(nix build .#setup --no-link --print-out-paths)" \

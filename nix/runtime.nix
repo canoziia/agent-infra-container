@@ -7,7 +7,7 @@
 let
   nixIndex = inputs.nix-index-database.packages.${system}.nix-index-with-db;
 
-  computerUseLinux = pkgs.callPackage ./computer-use-linux.nix { };
+  cuaDriver = pkgs.callPackage ./cua-driver.nix { };
 
   # glibc locale data. glibcLocalesUtf8 only carries en_US.UTF-8, so a Chinese
   # session could not even call setlocale() and stayed English whatever LANG
@@ -30,20 +30,6 @@ let
         --replace-fail 'if (getuid () == 0)' 'if (0)'
     '';
   });
-
-  labwcAdwaita =
-    let
-      src = pkgs.fetchFromGitHub {
-        owner = "davidphilipbarr";
-        repo = "labwc-adwaita";
-        rev = "8f5418965026e0b82da937cb32f174c5c0878633";
-        sha256 = "0bk6iq0943ym64n36ykn7niql38znwaixvv41kznxm7mn249a1mn";
-      };
-    in
-    pkgs.runCommand "labwc-adwaita" { } ''
-      mkdir -p "$out/share/themes"
-      cp -r "${src}/themes/." "$out/share/themes/"
-    '';
 
   # Match the default libraries in nixpkgs' NixOS nix-ld module.
   nixLdLibraries = pkgs.buildEnv {
@@ -219,7 +205,7 @@ in
       chromium
       cloudflared
       cmake
-      computerUseLinux
+      cuaDriver
       coreutils
       curl
       dbus
@@ -259,8 +245,7 @@ in
       iproute2
       ironbar
       jq
-      labwc
-      labwcAdwaita
+      sway
       lbzip2
       lean4
       localeArchive
@@ -317,5 +302,5 @@ in
     ];
   };
 
-  inherit setup computerUseLinux;
+  inherit setup cuaDriver;
 }
