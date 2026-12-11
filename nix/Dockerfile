@@ -10,6 +10,7 @@ ENV NIX_CONFIG="experimental-features = nix-command flakes" \
     NIX_LD_LIBRARY_PATH=/nix/var/nix/profiles/runtime/share/nix-ld/lib \
     XDG_DATA_DIRS=/nix/var/nix/profiles/runtime/share:/usr/local/share:/usr/share \
     GSK_RENDERER=cairo \
+    GIO_EXTRA_MODULES=/nix/var/nix/profiles/runtime/lib/gio/modules \
     TZDIR=/nix/var/nix/profiles/runtime/share/zoneinfo \
     LANG=C.UTF-8 \
     LC_ALL=C.UTF-8

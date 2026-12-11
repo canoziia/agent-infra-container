@@ -187,6 +187,10 @@ in
       "/share/nix-ld"
       "/share/themes"
       "/share/zoneinfo"
+      # GIO settings backends. libdconfsettings.so implements the dconf GSettings
+      # backend, which is the one GTK 4 reads; without it GTK 4 apps fall back to
+      # the compiled-in defaults (Adwaita) whatever gsettings says.
+      "/lib/gio/modules"
     ];
     ignoreCollisions = true;
     paths = with pkgs; [
@@ -203,6 +207,8 @@ in
       coreutils
       curl
       dbus
+      dconf
+      dconf.lib
       diffutils
       direnv
       dnsutils
