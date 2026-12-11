@@ -9,6 +9,8 @@ let
 
   cuaDriver = pkgs.callPackage ./cua-driver.nix { };
 
+  pkillWrapper = pkgs.callPackage ./pkill-wrapper.nix { };
+
   # glibc locale data. glibcLocalesUtf8 only carries en_US.UTF-8, so a Chinese
   # session could not even call setlocale() and stayed English whatever LANG
   # said. Ship zh_CN.UTF-8 too: the image still defaults to C.UTF-8 (English),
@@ -265,6 +267,7 @@ in
       perl
       pixi
       pkg-config
+      pkillWrapper
       poppler-utils
       procps
       psmisc
