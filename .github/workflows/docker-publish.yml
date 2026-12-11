@@ -23,7 +23,12 @@ jobs:
 
       - name: Install cosign
         if: github.event_name != 'pull_request'
+        # Pin the cosign release: cosign 3 writes a Sigstore bundle as an OCI
+        # referrer instead of the <digest>.sig tag this workflow has always
+        # published, so track the last 2.x until the signing step is ported.
         uses: sigstore/cosign-installer@v3
+        with:
+          cosign-release: "v2.6.6"
 
       - name: Set up Docker Buildx
         uses: docker/setup-buildx-action@v3
